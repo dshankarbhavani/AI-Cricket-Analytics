@@ -8,9 +8,10 @@ from backend.database import get_db
 from fastapi import FastAPI,Depends,HTTPException
 from sqlalchemy import func
 from machine_learning.predict import predict_runs
-app=FastAPI(
-     servers=[{"url": "http://127.0.0.1:8000/"}]
-)
+from backend.database import Base, engine
+from backend.models import Player
+Base.metadata.create_all(bind=engine)
+app=FastAPI()
 
 class PlayerCreate(BaseModel):
     name:str
