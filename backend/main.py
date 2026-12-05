@@ -1,5 +1,6 @@
 from fastapi import FastAPI
-from pydantic import BaseModel
+from pydantic import BaseModel,Field
+from fastapi import Query
 from notebooks.create_dataset import players
 from backend.database import SessionLocal
 from backend.models import Player as PlayerModel
@@ -14,22 +15,57 @@ Base.metadata.create_all(bind=engine)
 app=FastAPI()
 
 class PlayerCreate(BaseModel):
-    name:str
-    team:str
-    runs:int
-    wickets:int=0
-    overs:float=0
-    runs_conceded:int=0
-    balls_faced:int=0
-    dismissals:int=0
+    name:str =Field(min_length=2,max_length=100)
+    team:str =Field(min_length=2,max_length=50)
+    runs:int =Field(ge=0)
+    wickets:int=Field(default=0,ge=0)
+    overs:float=Field(default=0,ge=0)
+    runs_conceded:int=Field(default=0,ge=0)
+    balls_faced:int=Field(default=0,ge=0)
+    dismissals:int=Field(default=0,ge=0)
+
+class PlayerResponse(BaseModel):
+     id:int
+     name:str
+     runs:int
+     wickets:int
+     overs:float
+     runs_conceded:int
+     balls_faced:int
+     dismissals:int
+
+     class Config:
+          from_attributes=True
 
 
-@app.get("/players")
-def get_players(db=Depends(get_db)):
-    players=db.query(PlayerModel).all()
+class PlayerDeleteResponse(BaseModel):
+     message:str
+     player_id:int
+
+
+@app.get("/players",response_model=list[PlayerResponse])
+def get_players(skip:int=Query(default=0,ge=0), limit:int=Query(default=10,ge=1,le=100),db=Depends(get_db)):
+    players=db.query(PlayerModel).offset(skip).limit(limit).all()
     return players
 
-@app.post("/players",status_code=201)
+
+@app.get("/players/search",response_model=list[PlayerResponse])
+def search_player(
+     name: str | None=None,
+     team: str | None=None,
+     db=Depends(get_db)
+):
+     query=db.query(PlayerModel) 
+
+     if name:
+          query=query.filter(PlayerModel.name.ilike(f"%{name}%"))
+
+     if team:
+          query=query.filter(PlayerModel.team.ilike(f"%{team}%"))
+
+     return query.all()
+
+@app.post("/players",status_code=201,response_model=PlayerResponse)
 def add_players(player:PlayerCreate,db=Depends(get_db)):
     db_player=PlayerModel(
         name=player.name,
@@ -46,12 +82,11 @@ def add_players(player:PlayerCreate,db=Depends(get_db)):
     db.commit()
     db.refresh(db_player)
     
-    return{
-        "message":"player added sucessfully",
-        "player":db_player
-    }
+    return db_player
+        
+    
 
-@app.put("/players/{player_id}",status_code=200)
+@app.put("/players/{player_id}",status_code=200,response_model=PlayerResponse)
 def update_player(player_id:int,new_runs:int,db=Depends(get_db)):
     player=db.query(PlayerModel).filter(PlayerModel.id==player_id).first()
     if not player:
@@ -63,11 +98,10 @@ def update_player(player_id:int,new_runs:int,db=Depends(get_db)):
     db.commit()
     db.refresh(player)
         
-    return{
-         "message": "player updated successfully",
-         "player":player}
+    return player
+         
 
-@app.delete("/players/{player_id}")
+@app.delete("/players/{player_id}",response_model=PlayerDeleteResponse)
 def delete_player(player_id:int,db=Depends(get_db)):
     player=db.query(PlayerModel).filter(PlayerModel.id==player_id).first()
     if not player:
@@ -75,11 +109,12 @@ def delete_player(player_id:int,db=Depends(get_db)):
              status_code=404,
              detail="Player not found"
         )
+    deleted_id=player.id
     db.delete(player)
     db.commit()
 
     return{"message":"player deleted successfully",
-           "player":player}
+           "player_id":deleted_id}
 
 @app.get("/analytics/top-scorer")
 def top_scorer(db=Depends(get_db)):
